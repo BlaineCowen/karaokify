@@ -1,0 +1,3 @@
+# Copy to repo_path.txt (same folder) with ONE line: absolute path to yt-playlist.
+# install_mac_app.sh creates repo_path.txt automatically.
+/Users/you/Documents/Projects/yt-playlist

@@ -1,0 +1,90 @@
+#!/bin/bash
+# Resolves project root from Contents/Resources/repo_path.txt (first line), or
+# parent folder of this .app when that file is missing (dev: .app inside repo).
+
+set -u
+APP_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+RESOURCES="$APP_ROOT/Contents/Resources"
+LOGDIR="${HOME}/Library/Logs"
+LOG="$LOGDIR/KaraokeGUI.log"
+mkdir -p "$LOGDIR"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+{
+	echo "---- $(date) ----"
+	echo "APP_ROOT=$APP_ROOT"
+} >>"$LOG"
+
+if [[ -f "$RESOURCES/repo_path.txt" ]]; then
+	REPO="$(/usr/bin/head -n 1 "$RESOURCES/repo_path.txt" | tr -d '\r')"
+else
+	REPO="$(cd "$APP_ROOT/.." && pwd)"
+fi
+
+echo "REPO=$REPO" >>"$LOG"
+
+fail_dialog() {
+	/usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button \"OK\" with title \"Karaoke GUI\""
+}
+
+if [[ ! -d "$REPO" ]] || [[ ! -f "$REPO/karaoke_gui.py" ]]; then
+	fail_dialog "Project folder not found. Expected karaoke_gui.py at $REPO. Log: $LOG"
+	exit 1
+fi
+
+cd "$REPO" || {
+	fail_dialog "Could not cd to $REPO"
+	exit 1
+}
+
+# .app launches with a tiny PATH; venv must be first so yt-dlp / pip tools match the GUI Python.
+VENV_PY="$REPO/.venv/bin/python3"
+VENV_BIN="$REPO/.venv/bin"
+if [[ -d "$VENV_BIN" ]]; then
+	export PATH="$VENV_BIN:$PATH"
+fi
+
+if [[ -x "$VENV_PY" ]]; then
+	PY="$VENV_PY"
+else
+	PY="$(command -v python3 2>/dev/null || true)"
+fi
+
+if [[ -z "$PY" ]] || [[ ! -x "$PY" ]]; then
+	echo "No python3 executable" >>"$LOG"
+	fail_dialog "python3 not found. Create $REPO/.venv and pip install -r requirements.txt. Log: $LOG"
+	exit 1
+fi
+
+echo "Using: $PY" >>"$LOG"
+
+ensure_deps() {
+	if "$PY" -c "import PySide6" >>"$LOG" 2>&1; then
+		return 0
+	fi
+	echo "PySide6 missing; running pip install -r requirements.txt ..." >>"$LOG"
+	"$PY" -m pip install --upgrade pip >>"$LOG" 2>&1 || true
+	if [[ -f "$REPO/requirements.txt" ]]; then
+		"$PY" -m pip install -r "$REPO/requirements.txt" >>"$LOG" 2>&1
+	else
+		"$PY" -m pip install "PySide6>=6.6.0" "yt-dlp>=2024.1.0" >>"$LOG" 2>&1
+	fi
+	if ! "$PY" -c "import PySide6" >>"$LOG" 2>&1; then
+		return 1
+	fi
+	return 0
+}
+
+if ! ensure_deps; then
+	fail_dialog "PySide6 still missing after pip install. Open Terminal and run: $PY -m pip install -r $REPO/requirements.txt   Then see $LOG"
+	exit 1
+fi
+
+"$PY" "$REPO/karaoke_gui.py" >>"$LOG" 2>&1
+EXIT=$?
+echo "Exit code: $EXIT" >>"$LOG"
+
+if [[ $EXIT -ne 0 ]]; then
+	fail_dialog "Karaoke GUI exited with code $EXIT. Details: $LOG"
+fi
+exit "$EXIT"
