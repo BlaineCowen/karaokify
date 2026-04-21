@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # YT Karaoke — one-shot installer for macOS (ARM and Intel)
 # Usage: bash install.sh
-#        curl -fsSL https://raw.githubusercontent.com/BlaineCowen/yt-playlist/master/install.sh | bash
+#        curl -fsSL https://raw.githubusercontent.com/BlaineCowen/karaokify/master/install.sh | bash
 
 set -euo pipefail
 
@@ -9,6 +9,11 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 APP_NAME="KaraokeGUI"
 APP_SRC="$REPO/KaraokeGUI.app"
 APP_DEST="/Applications/KaraokeGUI.app"
+
+# Venv lives in Application Support so /Applications can always read it,
+# regardless of where the repo is (Documents, Desktop, Downloads, etc.)
+APP_SUPPORT="$HOME/Library/Application Support/KaraokeGUI"
+VENV="$APP_SUPPORT/.venv"
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -22,7 +27,6 @@ die()     { printf '\033[1;31mERROR: \033[0m%s\n' "$*" >&2; exit 1; }
 if ! command -v brew &>/dev/null; then
     info "Homebrew not found — installing..."
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    # Add brew to PATH for the rest of this script (Apple Silicon default location)
     if [[ -x /opt/homebrew/bin/brew ]]; then
         eval "$(/opt/homebrew/bin/brew shellenv)"
     elif [[ -x /usr/local/bin/brew ]]; then
@@ -49,9 +53,7 @@ for candidate in python3.13 python3.12 python3.11; do
     fi
 done
 
-# Fall back to python3 if it's 3.11+
 if [[ -z "$PY" ]] && command -v python3 &>/dev/null; then
-    ver="$(python3 -c 'import sys; print(sys.version_info[:2])' 2>/dev/null || echo "(0, 0)")"
     if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>/dev/null; then
         PY="$(command -v python3)"
     fi
@@ -66,23 +68,25 @@ fi
 [[ -x "$PY" ]] || die "Python executable not found at $PY"
 success "Python: $($PY --version)"
 
-# ── 4. Virtual environment ────────────────────────────────────────────────────
+# ── 4. Virtual environment in Application Support ────────────────────────────
+# Stored here so /Applications/KaraokeGUI.app can always read it —
+# macOS sandboxing blocks apps from accessing ~/Documents, ~/Desktop, etc.
 
-VENV="$REPO/.venv"
+mkdir -p "$APP_SUPPORT"
 if [[ ! -d "$VENV" ]]; then
-    info "Creating .venv..."
+    info "Creating venv in Application Support..."
     "$PY" -m venv "$VENV"
 else
-    info "Refreshing .venv..."
+    info "Refreshing venv in Application Support..."
 fi
-success ".venv: $VENV"
+success "venv: $VENV"
 
 # ── 5. Install all Python dependencies ───────────────────────────────────────
 
-info "Installing Python packages (PySide6, yt-dlp, demucs, pytest...)..."
+info "Installing Python packages (PySide6, yt-dlp, demucs)..."
 info "This may take several minutes on first run."
-"$VENV/bin/pip" install --quiet --upgrade pip
-"$VENV/bin/pip" install --quiet -e "$REPO/.[dev]"
+"$VENV/bin/pip" install --quiet --upgrade pip setuptools
+"$VENV/bin/pip" install --quiet "PySide6>=6.6.0" "yt-dlp>=2024.1.0" demucs
 success "Python packages installed"
 
 # ── 6. Install KaraokeGUI.app to /Applications ───────────────────────────────
@@ -112,5 +116,5 @@ echo ""
 echo "  Note: Demucs will download its AI model (~830 MB) on first use."
 echo ""
 echo "  To run tests:"
-echo "    $VENV/bin/pytest tests/ -v"
+echo "    $VENV/bin/pytest $REPO/tests/ -v"
 echo "────────────────────────────────────────────────────────"

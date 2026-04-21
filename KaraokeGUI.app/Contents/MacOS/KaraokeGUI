@@ -1,11 +1,19 @@
 #!/bin/bash
-# Resolves project root from Contents/Resources/repo_path.txt (first line), or
-# parent folder of this .app when that file is missing (dev: .app inside repo).
+# Launcher for KaraokeGUI.app
+#
+# Venv lookup order (first found wins):
+#   1. ~/Library/Application Support/KaraokeGUI/.venv  (installed via install.sh — always accessible)
+#   2. $REPO/.venv                                      (dev: .app inside repo)
+#
+# Repo lookup order:
+#   1. Contents/Resources/repo_path.txt  (written by install.sh)
+#   2. Parent of this .app               (dev: .app inside repo)
 
 set -u
 APP_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RESOURCES="$APP_ROOT/Contents/Resources"
-LOGDIR="${HOME}/Library/Logs"
+APP_SUPPORT="$HOME/Library/Application Support/KaraokeGUI"
+LOGDIR="$HOME/Library/Logs"
 LOG="$LOGDIR/KaraokeGUI.log"
 mkdir -p "$LOGDIR"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -14,6 +22,8 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin
 	echo "---- $(date) ----"
 	echo "APP_ROOT=$APP_ROOT"
 } >>"$LOG"
+
+# ── Resolve repo path ─────────────────────────────────────────────────────────
 
 if [[ -f "$RESOURCES/repo_path.txt" ]]; then
 	REPO="$(/usr/bin/head -n 1 "$RESOURCES/repo_path.txt" | tr -d '\r')"
@@ -37,48 +47,46 @@ cd "$REPO" || {
 	exit 1
 }
 
-# .app launches with a tiny PATH; venv must be first so yt-dlp / pip tools match the GUI Python.
-VENV_PY="$REPO/.venv/bin/python3"
-VENV_BIN="$REPO/.venv/bin"
-if [[ -d "$VENV_BIN" ]]; then
-	export PATH="$VENV_BIN:$PATH"
+# ── Resolve venv ──────────────────────────────────────────────────────────────
+# Prefer ~/Library/Application Support/KaraokeGUI/.venv so the app works
+# regardless of where the repo lives (Documents, Desktop, etc.).
+
+SYSTEM_VENV="$APP_SUPPORT/.venv"
+REPO_VENV="$REPO/.venv"
+
+if [[ -x "$SYSTEM_VENV/bin/python3" ]]; then
+	VENV="$SYSTEM_VENV"
+elif [[ -x "$REPO_VENV/bin/python3" ]]; then
+	VENV="$REPO_VENV"
+else
+	VENV=""
 fi
 
-if [[ -x "$VENV_PY" ]]; then
-	PY="$VENV_PY"
+echo "VENV=$VENV" >>"$LOG"
+
+if [[ -n "$VENV" ]]; then
+	export PATH="$VENV/bin:$PATH"
+	PY="$VENV/bin/python3"
 else
 	PY="$(command -v python3 2>/dev/null || true)"
 fi
 
 if [[ -z "$PY" ]] || [[ ! -x "$PY" ]]; then
 	echo "No python3 executable" >>"$LOG"
-	fail_dialog "python3 not found. Create $REPO/.venv and pip install -r requirements.txt. Log: $LOG"
+	fail_dialog "python3 not found. Run install.sh to set up the app. Log: $LOG"
 	exit 1
 fi
 
 echo "Using: $PY" >>"$LOG"
 
-ensure_deps() {
-	if "$PY" -c "import PySide6" >>"$LOG" 2>&1; then
-		return 0
-	fi
-	echo "PySide6 missing; running pip install -r requirements.txt ..." >>"$LOG"
-	"$PY" -m pip install --upgrade pip >>"$LOG" 2>&1 || true
-	if [[ -f "$REPO/requirements.txt" ]]; then
-		"$PY" -m pip install -r "$REPO/requirements.txt" >>"$LOG" 2>&1
-	else
-		"$PY" -m pip install "PySide6>=6.6.0" "yt-dlp>=2024.1.0" >>"$LOG" 2>&1
-	fi
-	if ! "$PY" -c "import PySide6" >>"$LOG" 2>&1; then
-		return 1
-	fi
-	return 0
-}
+# ── Check PySide6 ─────────────────────────────────────────────────────────────
 
-if ! ensure_deps; then
-	fail_dialog "PySide6 still missing after pip install. Open Terminal and run: $PY -m pip install -r $REPO/requirements.txt   Then see $LOG"
+if ! "$PY" -c "import PySide6" >>"$LOG" 2>&1; then
+	fail_dialog "PySide6 not found. Re-run install.sh to reinstall dependencies. Log: $LOG"
 	exit 1
 fi
+
+# ── Launch ────────────────────────────────────────────────────────────────────
 
 "$PY" "$REPO/karaoke_gui.py" >>"$LOG" 2>&1
 EXIT=$?
