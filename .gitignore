@@ -1,1 +1,19 @@
 Downloads/
+split/
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+
+# Media output files
+*.mp4
+*.mp3
+*.mov
+*.m4a
+*.wav
+*.flac
+*.mkv
+*.webm
+
+# Runtime files
+KaraokeGUI.app/Contents/Resources/repo_path.txt

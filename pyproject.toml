@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "yt-karaoke"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6.0",
+    "yt-dlp>=2024.1.0",
+    "demucs",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4"]
+
+[project.scripts]
+karaoke-gui = "karaoke_gui:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["yt_karaoke*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: requires network and/or Demucs/yt-dlp installed",
+    "gui: requires a PySide6 display",
+]

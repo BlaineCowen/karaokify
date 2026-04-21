@@ -29,7 +29,23 @@ from PySide6.QtWidgets import (
 )
 
 from karaoke_pipeline import KaraokeJobOptions, run_karaoke_job, sanitize_job_slug
+from update_checker import check_for_update, get_current_version
 from youtube_download import download_youtube_video, yt_dlp_argv0
+
+
+class UpdateCheckWorker(QObject):
+    update_found = Signal(str)  # emits latest_tag when an update is available
+
+    def __init__(self, current_version: str, settings: QSettings) -> None:
+        super().__init__()
+        self._version = current_version
+        self._settings = settings
+
+    @Slot()
+    def run(self) -> None:
+        available, latest = check_for_update(self._version, settings=self._settings)
+        if available and latest:
+            self.update_found.emit(latest)
 
 
 def unique_job_subdir(output_root: Path, base: str) -> str:
@@ -165,6 +181,8 @@ class MainWindow(QWidget):
         self.settings = QSettings("yt-playlist", "karaoke_gui")
         self._thread: Optional[QThread] = None
         self._worker: Optional[Worker] = None
+        self._update_thread: Optional[QThread] = None
+        self._update_worker: Optional[UpdateCheckWorker] = None
 
         root = QVBoxLayout(self)
 
@@ -234,11 +252,50 @@ class MainWindow(QWidget):
         btn_row.addStretch()
         root.addLayout(btn_row)
 
+        # Update banner (hidden until an update is detected)
+        self._update_banner = QWidget()
+        self._update_banner.setStyleSheet(
+            "background:#fffbcc; border:1px solid #e6d800; border-radius:4px; padding:2px;"
+        )
+        banner_row = QHBoxLayout(self._update_banner)
+        banner_row.setContentsMargins(8, 4, 8, 4)
+        self._update_label = QLabel()
+        self._update_label.setOpenExternalLinks(False)
+        btn_dismiss = QPushButton("×")
+        btn_dismiss.setFixedSize(20, 20)
+        btn_dismiss.setFlat(True)
+        btn_dismiss.clicked.connect(self._update_banner.hide)
+        banner_row.addWidget(self._update_label, 1)
+        banner_row.addWidget(btn_dismiss)
+        self._update_banner.hide()
+        root.addWidget(self._update_banner)
+
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         root.addWidget(self.log, 1)
 
         self._file_paths: list[Path] = []
+
+        # Start update check in the background after the window is constructed
+        self._start_update_check()
+
+    def _start_update_check(self) -> None:
+        current = get_current_version()
+        self._update_thread = QThread()
+        self._update_worker = UpdateCheckWorker(current, self.settings)
+        self._update_worker.moveToThread(self._update_thread)
+        self._update_thread.started.connect(self._update_worker.run)
+        self._update_worker.update_found.connect(self._on_update_found)
+        self._update_worker.update_found.connect(self._update_thread.quit)
+        self._update_thread.finished.connect(self._update_thread.deleteLater)
+        self._update_thread.start()
+
+    @Slot(str)
+    def _on_update_found(self, latest: str) -> None:
+        self._update_label.setText(
+            f"Update available ({latest}) — re-run install.sh to upgrade"
+        )
+        self._update_banner.show()
 
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
